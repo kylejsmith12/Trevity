@@ -265,8 +265,9 @@ class MainWindow(QMainWindow):
     def add_employee(self):
         """Open dialog to add a new employee"""
         dialog = EmployeeDialog(self)
-        
         if dialog.exec():
+            print("dialog: ", dialog)
+            print("dialog exec: ", dialog.exec())
             try:
                 self.status_bar.showMessage("Creating employee...")
                 
