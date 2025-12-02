@@ -1,22 +1,51 @@
 import express from 'express';
-import { pool } from '../db/connection.js';
+import { db } from '../db/connection.js';
+import { reportTemplates, dimStudents } from '../db/schema.js';
+import { eq } from 'drizzle-orm';
 
 const router = express.Router();
 
-// Get template for a student
+// Get template for a student by student_id
 router.get('/:studentId', async (req, res) => {
   try {
     const { studentId } = req.params;
-    const result = await pool.query(
-      'SELECT * FROM report_templates WHERE student_id = $1',
-      [studentId]
-    );
     
-    if (result.rows.length === 0) {
+    // First get the student's internal ID
+    const student = await db
+      .select()
+      .from(dimStudents)
+      .where(eq(dimStudents.studentId, studentId))
+      .limit(1);
+    
+    if (student.length === 0) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    
+    const template = await db
+      .select()
+      .from(reportTemplates)
+      .where(eq(reportTemplates.studentKey, student[0].id))
+      .limit(1);
+    
+    if (template.length === 0) {
       return res.status(404).json({ error: 'Template not found' });
     }
     
-    res.json(result.rows[0]);
+    // Map to match frontend expectations
+    res.json({
+      id: template[0].id,
+      student_id: studentId,
+      include_grades: template[0].includeGrades,
+      include_attendance: template[0].includeAttendance,
+      include_behavior: template[0].includeBehavior,
+      include_sports: template[0].includeSports,
+      include_clubs: template[0].includeClubs,
+      include_hobbies: template[0].includeHobbies,
+      include_awards: template[0].includeAwards,
+      include_comments: template[0].includeComments,
+      created_at: template[0].createdAt,
+      updated_at: template[0].updatedAt,
+    });
   } catch (error) {
     console.error('Error fetching template:', error);
     res.status(500).json({ error: 'Failed to fetch template' });
@@ -36,51 +65,77 @@ router.post('/:studentId', async (req, res) => {
       include_hobbies,
       include_awards,
       include_comments,
-      custom_fields
     } = req.body;
 
-    // Check if template exists
-    const existing = await pool.query(
-      'SELECT id FROM report_templates WHERE student_id = $1',
-      [studentId]
-    );
-
-    let result;
-    if (existing.rows.length > 0) {
-      // Update existing template
-      result = await pool.query(
-        `UPDATE report_templates 
-         SET include_grades = $1, include_attendance = $2, include_behavior = $3,
-             include_sports = $4, include_clubs = $5, include_hobbies = $6,
-             include_awards = $7, include_comments = $8, custom_fields = $9,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE student_id = $10
-         RETURNING *`,
-        [
-          include_grades, include_attendance, include_behavior,
-          include_sports, include_clubs, include_hobbies,
-          include_awards, include_comments, custom_fields || {},
-          studentId
-        ]
-      );
-    } else {
-      // Create new template
-      result = await pool.query(
-        `INSERT INTO report_templates 
-         (student_id, include_grades, include_attendance, include_behavior,
-          include_sports, include_clubs, include_hobbies, include_awards,
-          include_comments, custom_fields)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         RETURNING *`,
-        [
-          studentId, include_grades, include_attendance, include_behavior,
-          include_sports, include_clubs, include_hobbies, include_awards,
-          include_comments, custom_fields || {}
-        ]
-      );
+    // Get the student's internal ID
+    const student = await db
+      .select()
+      .from(dimStudents)
+      .where(eq(dimStudents.studentId, studentId))
+      .limit(1);
+    
+    if (student.length === 0) {
+      return res.status(404).json({ error: 'Student not found' });
     }
 
-    res.json(result.rows[0]);
+    // Check if template exists
+    const existing = await db
+      .select()
+      .from(reportTemplates)
+      .where(eq(reportTemplates.studentKey, student[0].id))
+      .limit(1);
+
+    let result;
+    if (existing.length > 0) {
+      // Update existing template
+      result = await db
+        .update(reportTemplates)
+        .set({
+          includeGrades: include_grades,
+          includeAttendance: include_attendance,
+          includeBehavior: include_behavior,
+          includeSports: include_sports,
+          includeClubs: include_clubs,
+          includeHobbies: include_hobbies,
+          includeAwards: include_awards,
+          includeComments: include_comments,
+          updatedAt: new Date(),
+        })
+        .where(eq(reportTemplates.studentKey, student[0].id))
+        .returning();
+    } else {
+      // Create new template
+      result = await db
+        .insert(reportTemplates)
+        .values({
+          studentKey: student[0].id,
+          includeGrades: include_grades,
+          includeAttendance: include_attendance,
+          includeBehavior: include_behavior,
+          includeSports: include_sports,
+          includeClubs: include_clubs,
+          includeHobbies: include_hobbies,
+          includeAwards: include_awards,
+          includeComments: include_comments,
+        })
+        .returning();
+    }
+
+    // Map to match frontend expectations
+    res.json({
+      id: result[0].id,
+      student_id: studentId,
+      include_grades: result[0].includeGrades,
+      include_attendance: result[0].includeAttendance,
+      include_behavior: result[0].includeBehavior,
+      include_sports: result[0].includeSports,
+      include_clubs: result[0].includeClubs,
+      include_hobbies: result[0].includeHobbies,
+      include_awards: result[0].includeAwards,
+      include_comments: result[0].includeComments,
+      created_at: result[0].createdAt,
+      updated_at: result[0].updatedAt,
+    });
   } catch (error) {
     console.error('Error saving template:', error);
     res.status(500).json({ error: 'Failed to save template' });
@@ -91,7 +146,22 @@ router.post('/:studentId', async (req, res) => {
 router.delete('/:studentId', async (req, res) => {
   try {
     const { studentId } = req.params;
-    await pool.query('DELETE FROM report_templates WHERE student_id = $1', [studentId]);
+    
+    // Get the student's internal ID
+    const student = await db
+      .select()
+      .from(dimStudents)
+      .where(eq(dimStudents.studentId, studentId))
+      .limit(1);
+    
+    if (student.length === 0) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    
+    await db
+      .delete(reportTemplates)
+      .where(eq(reportTemplates.studentKey, student[0].id));
+    
     res.json({ message: 'Template deleted successfully' });
   } catch (error) {
     console.error('Error deleting template:', error);

@@ -1,137 +1,252 @@
-import { pool } from '../db/connection.js';
+import { db } from '../db/connection.js';
+import {
+  dimStudents,
+  reportTemplates,
+  factGrades,
+  factAttendance,
+  factBehavior,
+  bridgeStudentSports,
+  bridgeStudentClubs,
+  bridgeStudentHobbies,
+  bridgeStudentAwards,
+  factComments,
+  generatedReports,
+  dimSemesters,
+  dimCourses,
+  dimSports,
+  dimClubs,
+  dimHobbies,
+  dimAwards,
+} from '../db/schema.js';
+import { eq } from 'drizzle-orm';
 import fs from 'fs/promises';
 import path from 'path';
 
+interface ReportData {
+  student_id: string;
+  student_name: string;
+  grade_level: number | null;
+  generated_at: string;
+  grades?: any[];
+  attendance?: any[];
+  behavior?: any[];
+  sports?: any[];
+  clubs?: any[];
+  hobbies?: any[];
+  awards?: any[];
+  comments?: any[];
+}
+
 export async function generateReportForStudent(studentId: string) {
-  const client = await pool.connect();
+  // Get student info
+  const student = await db
+    .select()
+    .from(dimStudents)
+    .where(eq(dimStudents.studentId, studentId))
+    .limit(1);
   
-  try {
-    // Get student info
-    const studentResult = await client.query(
-      'SELECT * FROM students WHERE student_id = $1',
-      [studentId]
-    );
-    
-    if (studentResult.rows.length === 0) {
-      throw new Error('Student not found');
-    }
-    
-    const student = studentResult.rows[0];
-    
-    // Get template
-    const templateResult = await client.query(
-      'SELECT * FROM report_templates WHERE student_id = $1',
-      [studentId]
-    );
-    
-    if (templateResult.rows.length === 0) {
-      throw new Error('No report template found for student');
-    }
-    
-    const template = templateResult.rows[0];
-    
-    // Get student data
-    const dataResult = await client.query(
-      'SELECT * FROM student_data WHERE student_id = $1 ORDER BY semester DESC',
-      [studentId]
-    );
-    
-    // Build report based on template
-    const reportData: any = {
-      student_id: student.student_id,
-      student_name: `${student.first_name} ${student.last_name}`,
-      grade_level: student.grade_level,
-      generated_at: new Date().toISOString(),
-    };
-    
-    // Add data based on template preferences
-    const latestData = dataResult.rows[0] || {};
-    
-    if (template.include_grades && latestData.grades) {
-      reportData.grades = latestData.grades;
-    }
-    
-    if (template.include_attendance && latestData.attendance) {
-      reportData.attendance = latestData.attendance;
-    }
-    
-    if (template.include_behavior && latestData.behavior) {
-      reportData.behavior = latestData.behavior;
-    }
-    
-    if (template.include_sports && latestData.sports) {
-      reportData.sports = latestData.sports;
-    }
-    
-    if (template.include_clubs && latestData.clubs) {
-      reportData.clubs = latestData.clubs;
-    }
-    
-    if (template.include_hobbies && latestData.hobbies) {
-      reportData.hobbies = latestData.hobbies;
-    }
-    
-    if (template.include_awards && latestData.awards) {
-      reportData.awards = latestData.awards;
-    }
-    
-    if (template.include_comments && latestData.comments) {
-      reportData.comments = latestData.comments;
-    }
-    
-    // Add custom fields
-    if (template.custom_fields) {
-      reportData.custom_fields = template.custom_fields;
-    }
-    
-    // Save report to database
-    const reportResult = await client.query(
-      'INSERT INTO generated_reports (student_id, report_data) VALUES ($1, $2) RETURNING *',
-      [studentId, reportData]
-    );
-    
-    return reportResult.rows[0];
-  } finally {
-    client.release();
+  if (student.length === 0) {
+    throw new Error('Student not found');
   }
+
+  const studentRecord = student[0];
+  
+  // Get template
+  const template = await db
+    .select()
+    .from(reportTemplates)
+    .where(eq(reportTemplates.studentKey, studentRecord.id))
+    .limit(1);
+  
+  if (template.length === 0) {
+    throw new Error('No report template found for student');
+  }
+
+  const templateRecord = template[0];
+  
+  // Build report based on template
+  const reportData: ReportData = {
+    student_id: studentRecord.studentId,
+    student_name: `${studentRecord.firstName} ${studentRecord.lastName}`,
+    grade_level: studentRecord.gradeLevel,
+    generated_at: new Date().toISOString(),
+  };
+  
+  // Include grades if requested
+  if (templateRecord.includeGrades) {
+    const grades = await db
+      .select({
+        semester: dimSemesters.semesterName,
+        course: dimCourses.courseName,
+        gradeValue: factGrades.gradeValue,
+        gradePoints: factGrades.gradePoints,
+      })
+      .from(factGrades)
+      .innerJoin(dimSemesters, eq(factGrades.semesterKey, dimSemesters.id))
+      .innerJoin(dimCourses, eq(factGrades.courseKey, dimCourses.id))
+      .where(eq(factGrades.studentKey, studentRecord.id));
+    
+    reportData.grades = grades;
+  }
+  
+  // Include attendance if requested
+  if (templateRecord.includeAttendance) {
+    const attendance = await db
+      .select({
+        semester: dimSemesters.semesterName,
+        daysPresent: factAttendance.daysPresent,
+        daysAbsent: factAttendance.daysAbsent,
+        daysExcused: factAttendance.daysExcused,
+        daysUnexcused: factAttendance.daysUnexcused,
+        tardies: factAttendance.tardies,
+      })
+      .from(factAttendance)
+      .innerJoin(dimSemesters, eq(factAttendance.semesterKey, dimSemesters.id))
+      .where(eq(factAttendance.studentKey, studentRecord.id));
+    
+    reportData.attendance = attendance;
+  }
+  
+  // Include behavior if requested
+  if (templateRecord.includeBehavior) {
+    const behavior = await db
+      .select({
+        semester: dimSemesters.semesterName,
+        incidentDate: factBehavior.incidentDate,
+        incidentType: factBehavior.incidentType,
+        severity: factBehavior.severity,
+        description: factBehavior.description,
+        action: factBehavior.action,
+      })
+      .from(factBehavior)
+      .innerJoin(dimSemesters, eq(factBehavior.semesterKey, dimSemesters.id))
+      .where(eq(factBehavior.studentKey, studentRecord.id));
+    
+    reportData.behavior = behavior;
+  }
+  
+  // Include sports if requested
+  if (templateRecord.includeSports) {
+    const sports = await db
+      .select({
+        sportName: dimSports.sportName,
+        semester: dimSemesters.semesterName,
+        position: bridgeStudentSports.position,
+        teamLevel: bridgeStudentSports.teamLevel,
+      })
+      .from(bridgeStudentSports)
+      .innerJoin(dimSports, eq(bridgeStudentSports.sportKey, dimSports.id))
+      .innerJoin(dimSemesters, eq(bridgeStudentSports.semesterKey, dimSemesters.id))
+      .where(eq(bridgeStudentSports.studentKey, studentRecord.id));
+    
+    reportData.sports = sports;
+  }
+  
+  // Include clubs if requested
+  if (templateRecord.includeClubs) {
+    const clubs = await db
+      .select({
+        clubName: dimClubs.clubName,
+        semester: dimSemesters.semesterName,
+        role: bridgeStudentClubs.role,
+      })
+      .from(bridgeStudentClubs)
+      .innerJoin(dimClubs, eq(bridgeStudentClubs.clubKey, dimClubs.id))
+      .innerJoin(dimSemesters, eq(bridgeStudentClubs.semesterKey, dimSemesters.id))
+      .where(eq(bridgeStudentClubs.studentKey, studentRecord.id));
+    
+    reportData.clubs = clubs;
+  }
+  
+  // Include hobbies if requested
+  if (templateRecord.includeHobbies) {
+    const hobbies = await db
+      .select({
+        hobbyName: dimHobbies.hobbyName,
+        proficiencyLevel: bridgeStudentHobbies.proficiencyLevel,
+        yearsExperience: bridgeStudentHobbies.yearsExperience,
+      })
+      .from(bridgeStudentHobbies)
+      .innerJoin(dimHobbies, eq(bridgeStudentHobbies.hobbyKey, dimHobbies.id))
+      .where(eq(bridgeStudentHobbies.studentKey, studentRecord.id));
+    
+    reportData.hobbies = hobbies;
+  }
+  
+  // Include awards if requested
+  if (templateRecord.includeAwards) {
+    const awards = await db
+      .select({
+        awardName: dimAwards.awardName,
+        dateReceived: bridgeStudentAwards.dateReceived,
+        description: bridgeStudentAwards.description,
+      })
+      .from(bridgeStudentAwards)
+      .innerJoin(dimAwards, eq(bridgeStudentAwards.awardKey, dimAwards.id))
+      .where(eq(bridgeStudentAwards.studentKey, studentRecord.id));
+    
+    reportData.awards = awards;
+  }
+  
+  // Include comments if requested
+  if (templateRecord.includeComments) {
+    const comments = await db
+      .select({
+        semester: dimSemesters.semesterName,
+        commentType: factComments.commentType,
+        commentText: factComments.commentText,
+        author: factComments.author,
+      })
+      .from(factComments)
+      .innerJoin(dimSemesters, eq(factComments.semesterKey, dimSemesters.id))
+      .where(eq(factComments.studentKey, studentRecord.id));
+    
+    reportData.comments = comments;
+  }
+  
+  // Save report to database
+  const savedReport = await db
+    .insert(generatedReports)
+    .values({
+      studentKey: studentRecord.id,
+      reportContent: JSON.stringify(reportData, null, 2),
+    })
+    .returning();
+  
+  return savedReport[0];
 }
 
 export async function generateAllReports() {
-  const client = await pool.connect();
+  // Get all students with templates
+  const studentsWithTemplates = await db
+    .select({
+      studentId: dimStudents.studentId,
+    })
+    .from(dimStudents)
+    .innerJoin(reportTemplates, eq(dimStudents.id, reportTemplates.studentKey));
   
-  try {
-    // Get all students with templates
-    const result = await client.query(`
-      SELECT DISTINCT s.student_id 
-      FROM students s
-      JOIN report_templates rt ON s.student_id = rt.student_id
-    `);
-    
-    const reports = [];
-    
-    for (const row of result.rows) {
-      try {
-        const report = await generateReportForStudent(row.student_id);
-        reports.push(report);
-      } catch (error) {
-        console.error(`Failed to generate report for ${row.student_id}:`, error);
-      }
+  const reports = [];
+  
+  for (const student of studentsWithTemplates) {
+    try {
+      const report = await generateReportForStudent(student.studentId);
+      reports.push(report);
+    } catch (error) {
+      console.error(`Failed to generate report for ${student.studentId}:`, error);
     }
-    
-    // Export to JSON file
-    const outputDir = path.join(process.cwd(), 'generated_reports');
-    await fs.mkdir(outputDir, { recursive: true });
-    
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const filename = `reports_${timestamp}.json`;
-    const filepath = path.join(outputDir, filename);
-    
-    await fs.writeFile(filepath, JSON.stringify(reports, null, 2));
-    
-    console.log(`Generated ${reports.length} reports, saved to ${filepath}`);
-    
-    return { count: reports.length, filepath, reports };
-  } finally {
-    client.release();
   }
+  
+  // Export to JSON file
+  const outputDir = path.join(process.cwd(), 'generated_reports');
+  await fs.mkdir(outputDir, { recursive: true });
+  
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const filename = `reports_${timestamp}.json`;
+  const filepath = path.join(outputDir, filename);
+  
+  await fs.writeFile(filepath, JSON.stringify(reports, null, 2));
+  
+  console.log(`Generated ${reports.length} reports, saved to ${filepath}`);
+  
+  return { count: reports.length, filepath, reports };
 }

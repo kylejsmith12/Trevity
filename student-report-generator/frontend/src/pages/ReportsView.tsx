@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Paper,
   Typography,
@@ -15,6 +15,10 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Grid,
+  Card,
+  CardContent,
+  Divider,
 } from '@mui/material';
 import { Visibility as VisibilityIcon, Refresh as RefreshIcon } from '@mui/icons-material';
 import { toast } from 'react-toastify';
@@ -55,6 +59,56 @@ export default function ReportsView() {
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleString();
+  };
+
+  const parseReportData = (reportDataString: string) => {
+    try {
+      return typeof reportDataString === 'string' 
+        ? JSON.parse(reportDataString) 
+        : reportDataString;
+    } catch {
+      return {};
+    }
+  };
+
+  const renderSection = (title: string, data: any) => {
+    if (!data || (Array.isArray(data) && data.length === 0)) {
+      return null;
+    }
+
+    return (
+      <Box sx={{ mb: 3 }}>
+        <Typography variant="h6" color="primary" gutterBottom>
+          {title}
+        </Typography>
+        <Divider sx={{ mb: 2 }} />
+        {Array.isArray(data) ? (
+          data.map((item, idx) => (
+            <Card key={idx} sx={{ mb: 2, bgcolor: 'background.default' }}>
+              <CardContent>
+                {Object.entries(item).map(([key, value]) => (
+                  <Typography key={key} variant="body2" sx={{ mb: 0.5 }}>
+                    <strong>{key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}:</strong>{' '}
+                    {value?.toString() || 'N/A'}
+                  </Typography>
+                ))}
+              </CardContent>
+            </Card>
+          ))
+        ) : (
+          <Card sx={{ bgcolor: 'background.default' }}>
+            <CardContent>
+              {Object.entries(data).map(([key, value]) => (
+                <Typography key={key} variant="body2" sx={{ mb: 0.5 }}>
+                  <strong>{key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}:</strong>{' '}
+                  {value?.toString() || 'N/A'}
+                </Typography>
+              ))}
+            </CardContent>
+          </Card>
+        )}
+      </Box>
+    );
   };
 
   return (
@@ -127,52 +181,64 @@ export default function ReportsView() {
         </Table>
       </TableContainer>
 
-      <Dialog open={dialogOpen} onClose={handleCloseDialog} maxWidth="md" fullWidth>
-        <DialogTitle>Report Details</DialogTitle>
-        <DialogContent>
-          {selectedReport && (
-            <Box>
-              <Typography variant="h6" gutterBottom>
-                {selectedReport.report_data.student_name}
-              </Typography>
-              <Typography variant="body2" color="text.secondary" gutterBottom>
-                Student ID: {selectedReport.report_data.student_id}
-              </Typography>
-              <Typography variant="body2" color="text.secondary" gutterBottom>
-                Grade Level: {selectedReport.report_data.grade_level}
-              </Typography>
-              <Typography variant="body2" color="text.secondary" gutterBottom>
-                Generated: {formatDate(selectedReport.generated_at)}
-              </Typography>
+      <Dialog open={dialogOpen} onClose={handleCloseDialog} maxWidth="lg" fullWidth>
+        <DialogTitle>
+          <Box>
+            <Typography variant="h5">Report Details</Typography>
+            {selectedReport?.is_modified && (
+              <Chip
+                label={`Modified on ${formatDate(selectedReport.modified_at)} by ${selectedReport.modified_by}`}
+                color="warning"
+                size="small"
+                sx={{ mt: 1 }}
+              />
+            )}
+          </Box>
+        </DialogTitle>
+        <DialogContent dividers>
+          {selectedReport && (() => {
+            const reportData = parseReportData(selectedReport.report_data);
+            
+            return (
+              <Box>
+                {/* Student Info */}
+                <Grid container spacing={2} sx={{ mb: 3 }}>
+                  <Grid item xs={12} md={6}>
+                    <Typography variant="body1">
+                      <strong>Student:</strong> {reportData.student_name || 'N/A'}
+                    </Typography>
+                  </Grid>
+                  <Grid item xs={12} md={6}>
+                    <Typography variant="body1">
+                      <strong>Student ID:</strong> {reportData.student_id || 'N/A'}
+                    </Typography>
+                  </Grid>
+                  <Grid item xs={12} md={6}>
+                    <Typography variant="body1">
+                      <strong>Grade Level:</strong> {reportData.grade_level || 'N/A'}
+                    </Typography>
+                  </Grid>
+                  <Grid item xs={12} md={6}>
+                    <Typography variant="body1">
+                      <strong>Generated:</strong> {formatDate(selectedReport.generated_at)}
+                    </Typography>
+                  </Grid>
+                </Grid>
 
-              {selectedReport.is_modified && (
-                <Chip
-                  label={`Modified on ${formatDate(selectedReport.modified_at)} by ${
-                    selectedReport.modified_by
-                  }`}
-                  color="warning"
-                  sx={{ mt: 1, mb: 2 }}
-                />
-              )}
+                <Divider sx={{ my: 3 }} />
 
-              <Box sx={{ mt: 3 }}>
-                <Typography variant="h6" gutterBottom>
-                  Report Data
-                </Typography>
-                <pre
-                  style={{
-                    backgroundColor: '#f5f5f5',
-                    padding: '16px',
-                    borderRadius: '4px',
-                    overflow: 'auto',
-                    maxHeight: '400px',
-                  }}
-                >
-                  {JSON.stringify(selectedReport.report_data, null, 2)}
-                </pre>
+                {/* Report Sections */}
+                {renderSection('Grades', reportData.grades)}
+                {renderSection('Attendance', reportData.attendance)}
+                {renderSection('Behavior', reportData.behavior)}
+                {renderSection('Sports', reportData.sports)}
+                {renderSection('Clubs', reportData.clubs)}
+                {renderSection('Hobbies', reportData.hobbies)}
+                {renderSection('Awards', reportData.awards)}
+                {renderSection('Comments', reportData.comments)}
               </Box>
-            </Box>
-          )}
+            );
+          })()}
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseDialog}>Close</Button>

@@ -16,8 +16,21 @@ import {
   DialogActions,
   TextField,
   Chip,
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
+  Grid,
+  IconButton,
+  Card,
+  CardContent,
 } from '@mui/material';
-import { Edit as EditIcon, Refresh as RefreshIcon } from '@mui/icons-material';
+import {
+  Edit as EditIcon,
+  Refresh as RefreshIcon,
+  ExpandMore as ExpandMoreIcon,
+  Delete as DeleteIcon,
+  Add as AddIcon,
+} from '@mui/icons-material';
 import { toast } from 'react-toastify';
 import { useStore } from '../store/useStore';
 import { reportsApi } from '../services/api';
@@ -27,7 +40,7 @@ export default function QAQCPage() {
   const [loading, setLoading] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [selectedReport, setSelectedReport] = useState<any>(null);
-  const [editedData, setEditedData] = useState('');
+  const [editedData, setEditedData] = useState<any>({});
   const [modifiedBy, setModifiedBy] = useState('');
 
   useEffect(() => {
@@ -46,9 +59,19 @@ export default function QAQCPage() {
     }
   };
 
+  const parseReportData = (reportDataString: string) => {
+    try {
+      return typeof reportDataString === 'string' 
+        ? JSON.parse(reportDataString) 
+        : reportDataString;
+    } catch {
+      return {};
+    }
+  };
+
   const handleEditReport = (report: any) => {
     setSelectedReport(report);
-    setEditedData(JSON.stringify(report.report_data, null, 2));
+    setEditedData(parseReportData(report.report_data));
     setModifiedBy('');
     setEditDialogOpen(true);
   };
@@ -56,8 +79,51 @@ export default function QAQCPage() {
   const handleCloseDialog = () => {
     setEditDialogOpen(false);
     setSelectedReport(null);
-    setEditedData('');
+    setEditedData({});
     setModifiedBy('');
+  };
+
+  const handleFieldChange = (section: string, index: number | null, field: string, value: any) => {
+    setEditedData((prev: any) => {
+      const newData = { ...prev };
+      
+      if (index !== null) {
+        // Array item update
+        if (!Array.isArray(newData[section])) {
+          newData[section] = [];
+        }
+        newData[section][index] = {
+          ...newData[section][index],
+          [field]: value,
+        };
+      } else {
+        // Direct field update
+        newData[field] = value;
+      }
+      
+      return newData;
+    });
+  };
+
+  const handleAddArrayItem = (section: string) => {
+    setEditedData((prev: any) => {
+      const newData = { ...prev };
+      if (!Array.isArray(newData[section])) {
+        newData[section] = [];
+      }
+      newData[section].push({});
+      return newData;
+    });
+  };
+
+  const handleRemoveArrayItem = (section: string, index: number) => {
+    setEditedData((prev: any) => {
+      const newData = { ...prev };
+      if (Array.isArray(newData[section])) {
+        newData[section].splice(index, 1);
+      }
+      return newData;
+    });
   };
 
   const handleSaveChanges = async () => {
@@ -67,25 +133,71 @@ export default function QAQCPage() {
     }
 
     try {
-      const parsedData = JSON.parse(editedData);
       await reportsApi.update(selectedReport.id, {
-        report_data: parsedData,
+        report_data: JSON.stringify(editedData),
         modified_by: modifiedBy,
       });
       toast.success('Report updated successfully!');
       handleCloseDialog();
       fetchReports();
     } catch (error: any) {
-      if (error instanceof SyntaxError) {
-        toast.error('Invalid JSON format');
-      } else {
-        toast.error('Failed to update report');
-      }
+      toast.error('Failed to update report');
     }
   };
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleString();
+  };
+
+  const renderArraySection = (title: string, section: string, data: any[]) => {
+    if (!Array.isArray(data)) data = [];
+
+    return (
+      <Accordion defaultExpanded>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="h6">{title} ({data.length})</Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Box>
+            {data.map((item, idx) => (
+              <Card key={idx} sx={{ mb: 2, position: 'relative' }}>
+                <CardContent>
+                  <IconButton
+                    size="small"
+                    color="error"
+                    sx={{ position: 'absolute', top: 8, right: 8 }}
+                    onClick={() => handleRemoveArrayItem(section, idx)}
+                  >
+                    <DeleteIcon />
+                  </IconButton>
+                  <Grid container spacing={2}>
+                    {Object.entries(item).map(([key, value]) => (
+                      <Grid item xs={12} sm={6} key={key}>
+                        <TextField
+                          fullWidth
+                          label={key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                          value={value || ''}
+                          onChange={(e) => handleFieldChange(section, idx, key, e.target.value)}
+                          size="small"
+                        />
+                      </Grid>
+                    ))}
+                  </Grid>
+                </CardContent>
+              </Card>
+            ))}
+            <Button
+              startIcon={<AddIcon />}
+              variant="outlined"
+              size="small"
+              onClick={() => handleAddArrayItem(section)}
+            >
+              Add {title.slice(0, -1)}
+            </Button>
+          </Box>
+        </AccordionDetails>
+      </Accordion>
+    );
   };
 
   return (
@@ -179,43 +291,78 @@ export default function QAQCPage() {
         </Table>
       </TableContainer>
 
-      <Dialog open={editDialogOpen} onClose={handleCloseDialog} maxWidth="md" fullWidth>
+      <Dialog open={editDialogOpen} onClose={handleCloseDialog} maxWidth="lg" fullWidth>
         <DialogTitle>Edit Report - QA/QC</DialogTitle>
-        <DialogContent>
+        <DialogContent dividers>
           {selectedReport && (
-            <Box sx={{ mt: 2 }}>
-              <Typography variant="body2" color="text.secondary" gutterBottom>
-                Student: {selectedReport.student_id} - {selectedReport.first_name}{' '}
-                {selectedReport.last_name}
-              </Typography>
+            <Box>
+              <Box sx={{ mb: 3, p: 2, bgcolor: 'background.default', borderRadius: 1 }}>
+                <Typography variant="body1" gutterBottom>
+                  <strong>Student:</strong> {selectedReport.student_id} - {selectedReport.first_name}{' '}
+                  {selectedReport.last_name}
+                </Typography>
+                <TextField
+                  label="Modified By"
+                  fullWidth
+                  value={modifiedBy}
+                  onChange={(e) => setModifiedBy(e.target.value)}
+                  placeholder="Enter your name"
+                  sx={{ mt: 2 }}
+                  required
+                />
+              </Box>
 
-              <TextField
-                label="Modified By"
-                fullWidth
-                value={modifiedBy}
-                onChange={(e) => setModifiedBy(e.target.value)}
-                placeholder="Enter your name"
-                sx={{ mt: 2, mb: 2 }}
-                required
-              />
+              {/* Student Info Fields */}
+              <Accordion defaultExpanded>
+                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                  <Typography variant="h6">Student Information</Typography>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <Grid container spacing={2}>
+                    <Grid item xs={12} sm={6}>
+                      <TextField
+                        fullWidth
+                        label="Student Name"
+                        value={editedData.student_name || ''}
+                        onChange={(e) => handleFieldChange('', null, 'student_name', e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6}>
+                      <TextField
+                        fullWidth
+                        label="Student ID"
+                        value={editedData.student_id || ''}
+                        onChange={(e) => handleFieldChange('', null, 'student_id', e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6}>
+                      <TextField
+                        fullWidth
+                        label="Grade Level"
+                        type="number"
+                        value={editedData.grade_level || ''}
+                        onChange={(e) => handleFieldChange('', null, 'grade_level', parseInt(e.target.value))}
+                      />
+                    </Grid>
+                  </Grid>
+                </AccordionDetails>
+              </Accordion>
 
-              <Typography variant="subtitle2" gutterBottom>
-                Report Data (JSON format)
-              </Typography>
-              <TextField
-                multiline
-                rows={20}
-                fullWidth
-                value={editedData}
-                onChange={(e) => setEditedData(e.target.value)}
-                sx={{ fontFamily: 'monospace' }}
-              />
+              {/* Array Sections */}
+              {editedData.grades && renderArraySection('Grades', 'grades', editedData.grades)}
+              {editedData.attendance && renderArraySection('Attendance', 'attendance', editedData.attendance)}
+              {editedData.behavior && renderArraySection('Behavior', 'behavior', editedData.behavior)}
+              {editedData.sports && renderArraySection('Sports', 'sports', editedData.sports)}
+              {editedData.clubs && renderArraySection('Clubs', 'clubs', editedData.clubs)}
+              {editedData.hobbies && renderArraySection('Hobbies', 'hobbies', editedData.hobbies)}
+              {editedData.awards && renderArraySection('Awards', 'awards', editedData.awards)}
+              {editedData.comments && renderArraySection('Comments', 'comments', editedData.comments)}
             </Box>
           )}
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseDialog}>Cancel</Button>
-          <Button onClick={handleSaveChanges} variant="contained">
+          <Button onClick={handleSaveChanges} variant="contained" color="primary">
             Save Changes
           </Button>
         </DialogActions>

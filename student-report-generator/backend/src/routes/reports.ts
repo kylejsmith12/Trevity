@@ -1,57 +1,88 @@
 import express from 'express';
-import { pool } from '../db/connection.js';
+import { db } from '../db/connection.js';
+import { generatedReports, dimStudents } from '../db/schema.js';
+import { eq, desc } from 'drizzle-orm';
 import { generateReportForStudent } from '../services/reportGenerator.js';
 
 const router = express.Router();
 
+// Get all reports
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query(`
-      SELECT gr.*, s.first_name, s.last_name, s.student_id
-      FROM generated_reports gr
-      JOIN students s ON gr.student_id = s.student_id
-      ORDER BY gr.generated_at DESC
-    `);
-    res.json(result.rows);
+    const reports = await db
+      .select({
+        id: generatedReports.id,
+        student_id: dimStudents.studentId,
+        first_name: dimStudents.firstName,
+        last_name: dimStudents.lastName,
+        report_data: generatedReports.reportContent,
+        generated_at: generatedReports.generatedAt,
+        is_modified: generatedReports.isModified,
+        modified_at: generatedReports.modifiedAt,
+        modified_by: generatedReports.modifiedBy,
+      })
+      .from(generatedReports)
+      .innerJoin(dimStudents, eq(generatedReports.studentKey, dimStudents.id))
+      .orderBy(desc(generatedReports.generatedAt));
+    
+    res.json(reports);
   } catch (error) {
     console.error('Error fetching reports:', error);
     res.status(500).json({ error: 'Failed to fetch reports' });
   }
 });
 
+// Get reports for a specific student
 router.get('/student/:studentId', async (req, res) => {
   try {
     const { studentId } = req.params;
-    const result = await pool.query(
-      'SELECT * FROM generated_reports WHERE student_id = $1 ORDER BY generated_at DESC',
-      [studentId]
-    );
-    res.json(result.rows);
+    
+    // Get student's internal ID
+    const student = await db
+      .select()
+      .from(dimStudents)
+      .where(eq(dimStudents.studentId, studentId))
+      .limit(1);
+    
+    if (student.length === 0) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    
+    const reports = await db
+      .select()
+      .from(generatedReports)
+      .where(eq(generatedReports.studentKey, student[0].id))
+      .orderBy(desc(generatedReports.generatedAt));
+    
+    res.json(reports);
   } catch (error) {
     console.error('Error fetching student reports:', error);
     res.status(500).json({ error: 'Failed to fetch reports' });
   }
 });
 
+// Get specific report by ID
 router.get('/:reportId', async (req, res) => {
   try {
     const { reportId } = req.params;
-    const result = await pool.query(
-      'SELECT * FROM generated_reports WHERE id = $1',
-      [reportId]
-    );
+    const report = await db
+      .select()
+      .from(generatedReports)
+      .where(eq(generatedReports.id, parseInt(reportId)))
+      .limit(1);
     
-    if (result.rows.length === 0) {
+    if (report.length === 0) {
       return res.status(404).json({ error: 'Report not found' });
     }
     
-    res.json(result.rows[0]);
+    res.json(report[0]);
   } catch (error) {
     console.error('Error fetching report:', error);
     res.status(500).json({ error: 'Failed to fetch report' });
   }
 });
 
+// Generate report for a student
 router.post('/generate/:studentId', async (req, res) => {
   try {
     const { studentId } = req.params;
@@ -63,34 +94,47 @@ router.post('/generate/:studentId', async (req, res) => {
   }
 });
 
+// Update report (QA/QC)
 router.put('/:reportId', async (req, res) => {
   try {
     const { reportId } = req.params;
     const { report_data, modified_by } = req.body;
 
-    const result = await pool.query(
-      `UPDATE generated_reports 
-       SET report_data = $1, is_modified = true, modified_at = CURRENT_TIMESTAMP, modified_by = $2
-       WHERE id = $3
-       RETURNING *`,
-      [report_data, modified_by, reportId]
-    );
+    const updated = await db
+      .update(generatedReports)
+      .set({
+        reportContent: report_data,
+        isModified: true,
+        modifiedAt: new Date(),
+        modifiedBy: modified_by,
+      })
+      .where(eq(generatedReports.id, parseInt(reportId)))
+      .returning();
 
-    if (result.rows.length === 0) {
+    if (updated.length === 0) {
       return res.status(404).json({ error: 'Report not found' });
     }
 
-    res.json(result.rows[0]);
+    res.json(updated[0]);
   } catch (error) {
     console.error('Error updating report:', error);
     res.status(500).json({ error: 'Failed to update report' });
   }
 });
 
+// Delete report
 router.delete('/:reportId', async (req, res) => {
   try {
     const { reportId } = req.params;
-    await pool.query('DELETE FROM generated_reports WHERE id = $1', [reportId]);
+    const deleted = await db
+      .delete(generatedReports)
+      .where(eq(generatedReports.id, parseInt(reportId)))
+      .returning();
+    
+    if (deleted.length === 0) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    
     res.json({ message: 'Report deleted successfully' });
   } catch (error) {
     console.error('Error deleting report:', error);
